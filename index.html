@@ -384,65 +384,88 @@
         line-height: 1.6;
       }
 
-      /* قسم الفنان المستخرج لوحده بشكل مختلف عن شبكة الأغاني */
-      .artist-spotlight {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 18px;
-        padding: 18px 22px;
-        margin-bottom: 20px;
+      /* قسم الفنانين المطابقين للاسم بشكل مستقل */
+      .matched-artists-panel {
+        margin-bottom: 22px;
+        padding: 16px 18px;
         border: 1px solid rgba(255, 59, 69, 0.35);
         border-radius: 22px;
         background: linear-gradient(
-          90deg,
-          rgba(255, 59, 69, 0.16),
-          var(--panel) 55%,
-          var(--panel-2)
+          135deg,
+          rgba(255, 59, 69, 0.12),
+          var(--panel) 65%
         );
         box-shadow: var(--shadow);
+      }
+
+      .matched-artists-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 12px;
         flex-wrap: wrap;
       }
 
-      .artist-spotlight-info {
+      .matched-artists-head h3 {
+        margin: 0;
+        font-size: 16px;
+      }
+
+      .matched-artists-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        gap: 12px;
+      }
+
+      .artist-match-card {
         display: flex;
         align-items: center;
-        gap: 14px;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: var(--panel-2);
+        cursor: pointer;
+        transition: 160ms ease;
+      }
+
+      .artist-match-card:hover {
+        border-color: var(--red);
+        transform: translateY(-2px);
+      }
+
+      .artist-match-left {
+        display: flex;
+        align-items: center;
+        gap: 11px;
         min-width: 0;
       }
 
-      .artist-spotlight-avatar {
-        width: 58px;
-        height: 58px;
+      .artist-match-avatar {
+        width: 46px;
+        height: 46px;
         border-radius: 50%;
         object-fit: cover;
-        border: 2px solid var(--red);
+        border: 1px solid rgba(255, 59, 69, 0.5);
         flex-shrink: 0;
-        background: var(--panel-2);
       }
 
-      .artist-spotlight-tag {
-        display: inline-block;
-        font-size: 11px;
+      .artist-match-name {
+        font-size: 14px;
         font-weight: 700;
-        color: #ff7b82;
-        background: rgba(255, 59, 69, 0.14);
-        border: 1px solid rgba(255, 59, 69, 0.3);
-        padding: 2px 9px;
-        border-radius: 999px;
-        margin-bottom: 4px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
-      .artist-spotlight-name {
-        margin: 0 0 3px;
-        font-size: 18px;
-        font-weight: 800;
-      }
-
-      .artist-spotlight-sub {
-        margin: 0;
+      .artist-match-sub {
+        font-size: 11px;
         color: var(--muted);
-        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       .section-head {
@@ -1430,19 +1453,13 @@
           <button class="chip" data-category="R&B">R&amp;B</button>
         </div>
 
-        <!-- عرض بيانات الفنان المستخلصة مع الأغاني في هيئة منفصلة عن الشبكة -->
-        <div id="artistSpotlight" class="artist-spotlight" hidden>
-          <div class="artist-spotlight-info">
-            <img id="spotlightAvatar" class="artist-spotlight-avatar" src="" alt="" />
-            <div>
-              <span class="artist-spotlight-tag">بيانات الفنان من النتائج</span>
-              <h3 id="spotlightName" class="artist-spotlight-name"></h3>
-              <p id="spotlightMeta" class="artist-spotlight-sub"></p>
-            </div>
+        <!-- عرض الفنانين المطابقين للاسم في صفحات مستقلة -->
+        <div id="matchedArtistsPanel" class="matched-artists-panel" hidden>
+          <div class="matched-artists-head">
+            <h3 id="matchedArtistsTitle">الفنانون المطابقون</h3>
+            <small id="matchedArtistsCount"></small>
           </div>
-          <button class="primary-button" id="openSpotlightArtistBtn" type="button">
-            عرض الألبومات والأغاني
-          </button>
+          <div id="matchedArtistsList" class="matched-artists-list"></div>
         </div>
 
         <div class="section-head">
@@ -1460,7 +1477,7 @@
             <img id="artistAvatarLg" class="artist-avatar-lg" src="" alt="" />
             <div>
               <h2 id="artistNameHeading">صفحة الفنان</h2>
-              <p id="artistStatsText">ابحث عن اسم فنان أو افتحه من صفحة الأغنية الكاملة</p>
+              <p id="artistStatsText">ابحث عن اسم فنان أو افتحه من نتائج البحث</p>
             </div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -1741,8 +1758,10 @@
         playlistToDelete: null,
         playlistToRename: null,
         songToAddPlaylist: null,
-        detectedArtist: null,
+        matchedArtists: [],
+        artistChannelId: "",
         artistName: "",
+        artistAvatar: "",
         artistTracks: [],
         artistAlbums: [],
         artistTab: "songs",
@@ -2004,106 +2023,53 @@
         );
       }
 
-      // يستخرج بيانات الفنان من نفس نتائج بحث يوتيوب، ويُجهّز ألبوماته وأغانيه فوراً من النتائج نفسها
-      function extractArtistDataFromTracks(tracks, query = "") {
-        if (!Array.isArray(tracks) || !tracks.length) return null;
+      function renderMatchedArtists() {
+        const panel = $("matchedArtistsPanel");
+        const listEl = $("matchedArtistsList");
+        if (!panel || !listEl) return;
 
-        const cleanQuery = String(query || "").trim().toLowerCase();
-        const counts = new Map();
-        const samples = new Map();
-
-        tracks.forEach((tr) => {
-          const ch = String(tr.artist || "").trim();
-          if (!ch || ch === "YouTube Music") return;
-          counts.set(ch, (counts.get(ch) || 0) + 1);
-          if (!samples.has(ch)) samples.set(ch, tr);
-        });
-
-        let chosenArtist = "";
-        if (cleanQuery) {
-          for (const [ch] of counts.entries()) {
-            if (ch.toLowerCase().includes(cleanQuery) || cleanQuery.includes(ch.toLowerCase())) {
-              chosenArtist = ch;
-              break;
-            }
-          }
-          if (!chosenArtist) {
-            const firstMatch = tracks.find(
-              (t) =>
-                String(t.title || "").toLowerCase().includes(cleanQuery) ||
-                String(t.artist || "").toLowerCase().includes(cleanQuery)
-            );
-            chosenArtist = firstMatch?.artist || "";
-          }
-        } else {
-          let bestCount = 0;
-          for (const [ch, cnt] of counts.entries()) {
-            if (cnt > bestCount) {
-              bestCount = cnt;
-              chosenArtist = ch;
-            }
-          }
-        }
-
-        if (!chosenArtist) return null;
-
-        const relatedTracks = tracks.filter(
-          (t) => String(t.artist || "").trim().toLowerCase() === chosenArtist.toLowerCase()
-        );
-        const listForArtist = relatedTracks.length ? relatedTracks : tracks;
-
-        const albumsMap = new Map();
-        listForArtist.forEach((tr) => {
-          const grp = tr.album || "إصدارات وأغاني";
-          if (!albumsMap.has(grp)) {
-            albumsMap.set(grp, {
-              id: "alb-" + grp,
-              name: grp,
-              cover: tr.thumbnail || FALLBACK_THUMBNAIL,
-              tracks: [],
-            });
-          }
-          albumsMap.get(grp).tracks.push(tr);
-        });
-
-        return {
-          name: chosenArtist,
-          avatar:
-            listForArtist.find((t) => t.thumbnail)?.thumbnail ||
-            samples.get(chosenArtist)?.thumbnail ||
-            FALLBACK_THUMBNAIL,
-          tracks: listForArtist,
-          albums: Array.from(albumsMap.values()),
-        };
-      }
-
-      function renderArtistSpotlight() {
-        const box = $("artistSpotlight");
-        if (!box) return;
-        const art = state.detectedArtist;
-        if (!art || state.activePlaylistId) {
-          box.hidden = true;
+        const artists = state.matchedArtists || [];
+        if (!artists.length || state.activePlaylistId) {
+          panel.hidden = true;
+          listEl.innerHTML = "";
           return;
         }
-        box.hidden = false;
-        $("spotlightAvatar").src = isSlowMode() ? "" : (art.avatar || FALLBACK_THUMBNAIL);
-        $("spotlightName").textContent = art.name;
-        $("spotlightMeta").textContent = `${art.tracks.length} أغنية في النتائج • ${art.albums.length} ألبوم/إصدار`;
-      }
 
-      $("openSpotlightArtistBtn").addEventListener("click", () => {
-        if (!state.detectedArtist) return;
-        state.artistName = state.detectedArtist.name;
-        state.artistTracks = state.detectedArtist.tracks;
-        state.artistAlbums = state.detectedArtist.albums;
-        state.artistTab = "songs";
-        state.selectedAlbum = null;
-        showView("artist");
-        $("artistNameHeading").textContent = state.artistName;
-        $("artistStatsText").textContent = `${state.artistTracks.length} أغنية • ${state.artistAlbums.length} ألبوم/إصدار`;
-        $("artistAvatarLg").src = isSlowMode() ? "" : (state.detectedArtist.avatar || FALLBACK_THUMBNAIL);
-        renderArtistView();
-      });
+        panel.hidden = false;
+        $("matchedArtistsTitle").textContent =
+          artists.length > 1
+            ? `تم العثور على ${artists.length} فنانين بنفس الاسم — اختر صفحة الفنان`
+            : "صفحة الفنان من يوتيوب ميوزك";
+        $("matchedArtistsCount").textContent = `${artists.length} صفحة فنان`;
+
+        listEl.innerHTML = artists
+          .map(
+            (art, idx) => `
+            <div class="artist-match-card" data-artist-idx="${idx}">
+              <div class="artist-match-left">
+                ${
+                  isSlowMode()
+                    ? ""
+                    : `<img class="artist-match-avatar" src="${escapeHtml(art.avatar || FALLBACK_THUMBNAIL)}" alt="" loading="lazy" />`
+                }
+                <div style="min-width:0;">
+                  <div class="artist-match-name">${escapeHtml(art.name)}</div>
+                  <div class="artist-match-sub">${escapeHtml(art.subtitle || "YouTube Music Artist")}</div>
+                </div>
+              </div>
+              <button class="secondary-button" type="button">فتح</button>
+            </div>
+          `
+          )
+          .join("");
+
+        listEl.querySelectorAll("[data-artist-idx]").forEach((card) => {
+          card.addEventListener("click", () => {
+            const art = artists[Number(card.dataset.artistIdx)];
+            if (art) openArtistPage(art.name, art.channelId, art.avatar);
+          });
+        });
+      }
 
       function songCard(song) {
         const favorite = isFavorite(song.id);
@@ -2177,7 +2143,7 @@
       }
 
       function renderSongs() {
-        renderArtistSpotlight();
+        renderMatchedArtists();
         const songs = state.songs;
         $("songs").innerHTML = songs.length
           ? songs.map((s) => songCard(s)).join("")
@@ -2441,117 +2407,142 @@
         $("favoritesView").hidden = view !== "favorites";
         $("playlistsView").hidden = view !== "playlists";
         $("historyView").hidden = view !== "history";
-        if (view === "artist") renderArtistView();
+        if (view === "artist") {
+          if (!state.artistName && state.query) {
+            openArtistPage(state.query);
+          } else {
+            renderArtistView();
+          }
+        }
         if (view === "favorites") renderFavorites();
         if (view === "playlists") renderPlaylists();
         if (view === "history") renderHistory();
       }
 
-      function inferAlbumName(title) {
-        const clean = String(title || "");
-        const match = clean.match(/\(([^)]*(?:album|ألبوم|ep|session|live|Deluxe)[^)]*)\)/i);
-        if (match && match[1]) return match[1].trim();
-        return "إصدارات وأغاني";
-      }
-
-      async function openArtistPage(artistName) {
+      // يجلب محتوى صفحة الفنان الفعلي من يوتيوب (الأغاني والقوائم/الألبومات الخاصة به) بدون تأليف
+      async function openArtistPage(artistName, channelId = "", avatarUrl = "") {
         const cleanArtist = String(artistName || "").trim();
         if (!cleanArtist) return;
 
         state.artistName = cleanArtist;
+        state.artistChannelId = channelId || "";
+        state.artistAvatar = avatarUrl || FALLBACK_THUMBNAIL;
         state.artistTab = "songs";
         state.selectedAlbum = null;
         showView("artist");
 
         $("artistNameHeading").textContent = cleanArtist;
-        $("artistStatsText").textContent = "جارٍ تحميل أغاني وألبومات الفنان...";
-        $("artistAvatarLg").src = isSlowMode() ? "" : FALLBACK_THUMBNAIL;
-        $("artistContentContainer").innerHTML = '<div class="loading">جارٍ جلب أعمال الفنان...</div>';
+        $("artistStatsText").textContent = "جارٍ تحميل المحتوى من يوتيوب ميوزك...";
+        $("artistAvatarLg").src = isSlowMode() ? "" : state.artistAvatar;
+        $("artistContentContainer").innerHTML = '<div class="loading">جارٍ جلب أغاني وألبومات الفنان...</div>';
 
         const maxResults = isSlowMode() ? 6 : 16;
 
         try {
-          const [tracksRes, albumsRes] = await Promise.all([
-            fetch(
-              `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${maxResults}&q=${encodeURIComponent(
-                cleanArtist + " official audio song"
-              )}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`
-            ),
-            fetch(
-              `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${Math.min(
-                10,
-                maxResults
-              )}&q=${encodeURIComponent(cleanArtist + " full album")}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`
-            ),
+          const channelParam = state.artistChannelId
+            ? `&channelId=${encodeURIComponent(state.artistChannelId)}`
+            : `&q=${encodeURIComponent(cleanArtist)}`;
+
+          const tracksUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${maxResults}${channelParam}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`;
+          const playlistsUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${Math.min(
+            12,
+            maxResults
+          )}${
+            state.artistChannelId
+              ? `&channelId=${encodeURIComponent(state.artistChannelId)}`
+              : `&q=${encodeURIComponent(cleanArtist + " album")}`
+          }&type=playlist&key=${YOUTUBE_API_KEY}`;
+
+          const [tracksRes, playlistsRes] = await Promise.all([
+            fetch(tracksUrl),
+            fetch(playlistsUrl),
           ]);
 
           const tracksData = tracksRes.ok ? await tracksRes.json() : { items: [] };
-          const albumsData = albumsRes.ok ? await albumsRes.json() : { items: [] };
+          const playlistsData = playlistsRes.ok ? await playlistsRes.json() : { items: [] };
 
           state.artistTracks = (tracksData.items || [])
             .map((item) => ({
               id: item.id.videoId,
               title: item.snippet.title,
               artist: item.snippet.channelTitle || cleanArtist,
-              album: inferAlbumName(item.snippet.title),
               thumbnail: getTrackThumbnail(item.snippet.thumbnails),
             }))
             .filter((s) => s.id);
 
-          const firstThumb =
+          const resolvedAvatar =
+            avatarUrl ||
             state.artistTracks[0]?.thumbnail ||
-            getTrackThumbnail(albumsData.items?.[0]?.snippet?.thumbnails) ||
+            getTrackThumbnail(playlistsData.items?.[0]?.snippet?.thumbnails) ||
             FALLBACK_THUMBNAIL;
+          state.artistAvatar = resolvedAvatar;
           if (!isSlowMode()) {
-            $("artistAvatarLg").src = firstThumb || FALLBACK_THUMBNAIL;
+            $("artistAvatarLg").src = resolvedAvatar;
           }
 
-          const albumsMap = new Map();
+          state.artistAlbums = (playlistsData.items || [])
+            .map((item) => ({
+              id: item.id.playlistId,
+              name: item.snippet.title,
+              channelTitle: item.snippet.channelTitle || cleanArtist,
+              cover: getTrackThumbnail(item.snippet.thumbnails) || FALLBACK_THUMBNAIL,
+              tracks: null,
+            }))
+            .filter((pl) => pl.id);
 
-          (albumsData.items || []).forEach((item) => {
-            const vid = item.id?.videoId;
-            if (!vid) return;
-            const albumTitle = item.snippet.title;
-            if (!albumsMap.has(albumTitle)) {
-              albumsMap.set(albumTitle, {
-                id: vid,
-                name: albumTitle,
-                cover: getTrackThumbnail(item.snippet.thumbnails) || FALLBACK_THUMBNAIL,
-                tracks: [
-                  {
-                    id: vid,
-                    title: albumTitle,
-                    artist: item.snippet.channelTitle || cleanArtist,
-                    album: albumTitle,
-                    thumbnail: getTrackThumbnail(item.snippet.thumbnails),
-                  },
-                ],
-              });
-            }
-          });
-
-          state.artistTracks.forEach((tr) => {
-            const grp = tr.album || "إصدارات وأغاني";
-            if (!albumsMap.has(grp)) {
-              albumsMap.set(grp, {
-                id: "grp-" + grp,
-                name: grp,
-                cover: tr.thumbnail || FALLBACK_THUMBNAIL,
-                tracks: [],
-              });
-            }
-            const existing = albumsMap.get(grp);
-            if (!existing.tracks.some((x) => x.id === tr.id)) {
-              existing.tracks.push(tr);
-            }
-          });
-
-          state.artistAlbums = Array.from(albumsMap.values());
-          $("artistStatsText").textContent = `${state.artistTracks.length} أغنية • ${state.artistAlbums.length} ألبوم/إصدار`;
+          $("artistStatsText").textContent = `${state.artistTracks.length} أغنية • ${state.artistAlbums.length} ألبوم/قائمة على يوتيوب`;
           renderArtistView();
         } catch (err) {
           $("artistStatsText").textContent = "تعذر تحميل بيانات الفنان";
           $("artistContentContainer").innerHTML = '<div class="empty">حدث خطأ أثناء تحميل أعمال الفنان.</div>';
+        }
+      }
+
+      async function openAlbumPlaylist(album) {
+        if (!album || !album.id) return;
+        state.selectedAlbum = { ...album, tracks: album.tracks || [] };
+        renderArtistView();
+
+        const grid = $("albumTracksGrid");
+        if (!grid) return;
+
+        if (Array.isArray(album.tracks) && album.tracks.length > 0) {
+          bindSongListEvents(grid, album.tracks);
+          return;
+        }
+
+        grid.innerHTML = '<div class="loading">جارٍ تحميل محتوى الألبوم/القائمة...</div>';
+        try {
+          const maxItems = isSlowMode() ? 8 : 25;
+          const res = await fetch(
+            `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=${maxItems}&playlistId=${encodeURIComponent(
+              album.id
+            )}&key=${YOUTUBE_API_KEY}`
+          );
+          if (!res.ok) throw new Error("Playlist fetch failed");
+          const data = await res.json();
+
+          const tracks = (data.items || [])
+            .map((item) => {
+              const vid = item.snippet?.resourceId?.videoId;
+              if (!vid) return null;
+              return {
+                id: vid,
+                title: item.snippet.title,
+                artist: item.snippet.videoOwnerChannelTitle || album.channelTitle || state.artistName,
+                thumbnail: getTrackThumbnail(item.snippet.thumbnails),
+              };
+            })
+            .filter(Boolean);
+
+          album.tracks = tracks;
+          state.selectedAlbum = { ...album, tracks };
+          grid.innerHTML = tracks.length
+            ? tracks.map((t) => songCard(t)).join("")
+            : '<div class="empty">لا توجد مقاطع متاحة في هذه القائمة.</div>';
+          bindSongListEvents(grid, tracks);
+        } catch (e) {
+          grid.innerHTML = '<div class="empty">تعذر فتح محتوى الألبوم/القائمة.</div>';
         }
       }
 
@@ -2565,20 +2556,23 @@
 
         if (state.selectedAlbum) {
           const alb = state.selectedAlbum;
+          const tracks = alb.tracks || [];
           container.innerHTML = `
             <div class="section-head">
-              <h2>ألبوم: ${escapeHtml(alb.name)}</h2>
+              <h2>${escapeHtml(alb.name)}</h2>
               <button class="secondary-button" id="backToAlbumsListBtn">← رجوع للألبومات</button>
             </div>
             <div class="songs" id="albumTracksGrid">
-              ${alb.tracks.map((t) => songCard(t)).join("")}
+              ${tracks.length ? tracks.map((t) => songCard(t)).join("") : '<div class="loading">جارٍ التحميل...</div>'}
             </div>
           `;
           $("backToAlbumsListBtn").addEventListener("click", () => {
             state.selectedAlbum = null;
             renderArtistView();
           });
-          bindSongListEvents($("albumTracksGrid"), alb.tracks);
+          if (tracks.length) {
+            bindSongListEvents($("albumTracksGrid"), tracks);
+          }
           return;
         }
 
@@ -2591,19 +2585,19 @@
                   <article class="album-card" data-album-index="${idx}">
                     ${isSlowMode() ? "" : `<img class="album-cover" src="${escapeHtml(alb.cover || FALLBACK_THUMBNAIL)}" alt="" loading="lazy" />`}
                     <h3>${escapeHtml(alb.name)}</h3>
-                    <p>${alb.tracks.length} أغنية</p>
+                    <p>${escapeHtml(alb.channelTitle || state.artistName)}</p>
                   </article>
                 `
                   )
                   .join("")}
               </div>`
-            : '<div class="empty">لا توجد ألبومات متاحة لهذا الفنان حالياً.</div>';
+            : '<div class="empty">لا توجد ألبومات أو قوائم معروضة لهذا الفنان.</div>';
 
           container.querySelectorAll("[data-album-index]").forEach((card) => {
             card.addEventListener("click", () => {
               const idx = Number(card.dataset.albumIndex);
-              state.selectedAlbum = state.artistAlbums[idx] || null;
-              renderArtistView();
+              const alb = state.artistAlbums[idx];
+              if (alb) openAlbumPlaylist(alb);
             });
           });
           return;
@@ -2812,13 +2806,15 @@
         }
       }
 
+      // يبحث عن الأغاني وعن الفنانين/القنوات المطابقة بنفس الاسم في نفس وقت البحث
       async function loadSongs(query = "", category = "All") {
         $("songs").innerHTML = '<div class="loading">جارٍ البحث من يوتيوب...</div>';
         $("sectionTitle").textContent = query || category !== "All" ? `نتائج البحث` : "Trending Music";
-        state.detectedArtist = null;
-        renderArtistSpotlight();
-        
-        let searchTerm = query || (category !== "All" ? `${category} music` : "top hits audio");
+        state.matchedArtists = [];
+        renderMatchedArtists();
+
+        const cleanQuery = String(query || "").trim();
+        let searchTerm = cleanQuery || (category !== "All" ? `${category} music` : "top hits audio");
         if (state.searchMode === "audio") {
           if (!searchTerm.toLowerCase().includes("music") && !searchTerm.toLowerCase().includes("audio")) {
             searchTerm += " audio";
@@ -2832,24 +2828,40 @@
         const maxResults = isSlowMode() ? 5 : 20;
 
         try {
-          const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${maxResults}&q=${encodeURIComponent(searchTerm)}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`;
-          const response = await fetch(url);
-          if (!response.ok) throw new Error("API error");
-          const data = await response.json();
-          
+          const videosUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${maxResults}&q=${encodeURIComponent(searchTerm)}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`;
+          const requests = [fetch(videosUrl)];
+
+          if (cleanQuery) {
+            const channelsUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=6&q=${encodeURIComponent(cleanQuery)}&type=channel&key=${YOUTUBE_API_KEY}`;
+            requests.push(fetch(channelsUrl));
+          }
+
+          const responses = await Promise.all(requests);
+          if (!responses[0].ok) throw new Error("API error");
+          const data = await responses[0].json();
+
           state.songs = (data.items || []).map(item => ({
             id: item.id.videoId,
             title: item.snippet.title,
             artist: item.snippet.channelTitle || "YouTube Music",
-            album: inferAlbumName(item.snippet.title),
             thumbnail: getTrackThumbnail(item.snippet.thumbnails)
           })).filter(song => song.id);
 
-          state.detectedArtist = extractArtistDataFromTracks(state.songs, query);
-          
+          if (cleanQuery && responses[1] && responses[1].ok) {
+            const chData = await responses[1].json();
+            state.matchedArtists = (chData.items || [])
+              .map((ch) => ({
+                channelId: ch.id?.channelId || "",
+                name: ch.snippet?.title || cleanQuery,
+                subtitle: ch.snippet?.description ? ch.snippet.description.slice(0, 65) : "صفحة الفنان على يوتيوب",
+                avatar: getTrackThumbnail(ch.snippet?.thumbnails) || FALLBACK_THUMBNAIL,
+              }))
+              .filter((c) => c.name);
+          }
+
         } catch (error) {
           state.songs = [];
-          state.detectedArtist = null;
+          state.matchedArtists = [];
           $("songs").innerHTML = '<div class="empty">تعذر الاتصال بـ YouTube API. تأكد من الإنترنت.</div>';
           return;
         }
