@@ -384,6 +384,67 @@
         line-height: 1.6;
       }
 
+      /* قسم الفنان المستخرج لوحده بشكل مختلف عن شبكة الأغاني */
+      .artist-spotlight {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 18px 22px;
+        margin-bottom: 20px;
+        border: 1px solid rgba(255, 59, 69, 0.35);
+        border-radius: 22px;
+        background: linear-gradient(
+          90deg,
+          rgba(255, 59, 69, 0.16),
+          var(--panel) 55%,
+          var(--panel-2)
+        );
+        box-shadow: var(--shadow);
+        flex-wrap: wrap;
+      }
+
+      .artist-spotlight-info {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-width: 0;
+      }
+
+      .artist-spotlight-avatar {
+        width: 58px;
+        height: 58px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 2px solid var(--red);
+        flex-shrink: 0;
+        background: var(--panel-2);
+      }
+
+      .artist-spotlight-tag {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        color: #ff7b82;
+        background: rgba(255, 59, 69, 0.14);
+        border: 1px solid rgba(255, 59, 69, 0.3);
+        padding: 2px 9px;
+        border-radius: 999px;
+        margin-bottom: 4px;
+      }
+
+      .artist-spotlight-name {
+        margin: 0 0 3px;
+        font-size: 18px;
+        font-weight: 800;
+      }
+
+      .artist-spotlight-sub {
+        margin: 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
       .section-head {
         display: flex;
         align-items: center;
@@ -1369,6 +1430,21 @@
           <button class="chip" data-category="R&B">R&amp;B</button>
         </div>
 
+        <!-- عرض بيانات الفنان المستخلصة مع الأغاني في هيئة منفصلة عن الشبكة -->
+        <div id="artistSpotlight" class="artist-spotlight" hidden>
+          <div class="artist-spotlight-info">
+            <img id="spotlightAvatar" class="artist-spotlight-avatar" src="" alt="" />
+            <div>
+              <span class="artist-spotlight-tag">بيانات الفنان من النتائج</span>
+              <h3 id="spotlightName" class="artist-spotlight-name"></h3>
+              <p id="spotlightMeta" class="artist-spotlight-sub"></p>
+            </div>
+          </div>
+          <button class="primary-button" id="openSpotlightArtistBtn" type="button">
+            عرض الألبومات والأغاني
+          </button>
+        </div>
+
         <div class="section-head">
           <h2 id="sectionTitle">Trending</h2>
           <small id="songCount"></small>
@@ -1665,6 +1741,7 @@
         playlistToDelete: null,
         playlistToRename: null,
         songToAddPlaylist: null,
+        detectedArtist: null,
         artistName: "",
         artistTracks: [],
         artistAlbums: [],
@@ -1927,6 +2004,107 @@
         );
       }
 
+      // يستخرج بيانات الفنان من نفس نتائج بحث يوتيوب، ويُجهّز ألبوماته وأغانيه فوراً من النتائج نفسها
+      function extractArtistDataFromTracks(tracks, query = "") {
+        if (!Array.isArray(tracks) || !tracks.length) return null;
+
+        const cleanQuery = String(query || "").trim().toLowerCase();
+        const counts = new Map();
+        const samples = new Map();
+
+        tracks.forEach((tr) => {
+          const ch = String(tr.artist || "").trim();
+          if (!ch || ch === "YouTube Music") return;
+          counts.set(ch, (counts.get(ch) || 0) + 1);
+          if (!samples.has(ch)) samples.set(ch, tr);
+        });
+
+        let chosenArtist = "";
+        if (cleanQuery) {
+          for (const [ch] of counts.entries()) {
+            if (ch.toLowerCase().includes(cleanQuery) || cleanQuery.includes(ch.toLowerCase())) {
+              chosenArtist = ch;
+              break;
+            }
+          }
+          if (!chosenArtist) {
+            const firstMatch = tracks.find(
+              (t) =>
+                String(t.title || "").toLowerCase().includes(cleanQuery) ||
+                String(t.artist || "").toLowerCase().includes(cleanQuery)
+            );
+            chosenArtist = firstMatch?.artist || "";
+          }
+        } else {
+          let bestCount = 0;
+          for (const [ch, cnt] of counts.entries()) {
+            if (cnt > bestCount) {
+              bestCount = cnt;
+              chosenArtist = ch;
+            }
+          }
+        }
+
+        if (!chosenArtist) return null;
+
+        const relatedTracks = tracks.filter(
+          (t) => String(t.artist || "").trim().toLowerCase() === chosenArtist.toLowerCase()
+        );
+        const listForArtist = relatedTracks.length ? relatedTracks : tracks;
+
+        const albumsMap = new Map();
+        listForArtist.forEach((tr) => {
+          const grp = tr.album || "إصدارات وأغاني";
+          if (!albumsMap.has(grp)) {
+            albumsMap.set(grp, {
+              id: "alb-" + grp,
+              name: grp,
+              cover: tr.thumbnail || FALLBACK_THUMBNAIL,
+              tracks: [],
+            });
+          }
+          albumsMap.get(grp).tracks.push(tr);
+        });
+
+        return {
+          name: chosenArtist,
+          avatar:
+            listForArtist.find((t) => t.thumbnail)?.thumbnail ||
+            samples.get(chosenArtist)?.thumbnail ||
+            FALLBACK_THUMBNAIL,
+          tracks: listForArtist,
+          albums: Array.from(albumsMap.values()),
+        };
+      }
+
+      function renderArtistSpotlight() {
+        const box = $("artistSpotlight");
+        if (!box) return;
+        const art = state.detectedArtist;
+        if (!art || state.activePlaylistId) {
+          box.hidden = true;
+          return;
+        }
+        box.hidden = false;
+        $("spotlightAvatar").src = isSlowMode() ? "" : (art.avatar || FALLBACK_THUMBNAIL);
+        $("spotlightName").textContent = art.name;
+        $("spotlightMeta").textContent = `${art.tracks.length} أغنية في النتائج • ${art.albums.length} ألبوم/إصدار`;
+      }
+
+      $("openSpotlightArtistBtn").addEventListener("click", () => {
+        if (!state.detectedArtist) return;
+        state.artistName = state.detectedArtist.name;
+        state.artistTracks = state.detectedArtist.tracks;
+        state.artistAlbums = state.detectedArtist.albums;
+        state.artistTab = "songs";
+        state.selectedAlbum = null;
+        showView("artist");
+        $("artistNameHeading").textContent = state.artistName;
+        $("artistStatsText").textContent = `${state.artistTracks.length} أغنية • ${state.artistAlbums.length} ألبوم/إصدار`;
+        $("artistAvatarLg").src = isSlowMode() ? "" : (state.detectedArtist.avatar || FALLBACK_THUMBNAIL);
+        renderArtistView();
+      });
+
       function songCard(song) {
         const favorite = isFavorite(song.id);
         const playing = state.currentSong?.id === song.id;
@@ -1999,6 +2177,7 @@
       }
 
       function renderSongs() {
+        renderArtistSpotlight();
         const songs = state.songs;
         $("songs").innerHTML = songs.length
           ? songs.map((s) => songCard(s)).join("")
@@ -2636,6 +2815,8 @@
       async function loadSongs(query = "", category = "All") {
         $("songs").innerHTML = '<div class="loading">جارٍ البحث من يوتيوب...</div>';
         $("sectionTitle").textContent = query || category !== "All" ? `نتائج البحث` : "Trending Music";
+        state.detectedArtist = null;
+        renderArtistSpotlight();
         
         let searchTerm = query || (category !== "All" ? `${category} music` : "top hits audio");
         if (state.searchMode === "audio") {
@@ -2663,9 +2844,12 @@
             album: inferAlbumName(item.snippet.title),
             thumbnail: getTrackThumbnail(item.snippet.thumbnails)
           })).filter(song => song.id);
+
+          state.detectedArtist = extractArtistDataFromTracks(state.songs, query);
           
         } catch (error) {
           state.songs = [];
+          state.detectedArtist = null;
           $("songs").innerHTML = '<div class="empty">تعذر الاتصال بـ YouTube API. تأكد من الإنترنت.</div>';
           return;
         }
