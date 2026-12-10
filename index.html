@@ -384,7 +384,6 @@
         line-height: 1.6;
       }
 
-      /* قسم الفنانين المطابقين للاسم بشكل مستقل */
       .matched-artists-panel {
         margin-bottom: 22px;
         padding: 16px 18px;
@@ -1435,9 +1434,9 @@
           </div>
           <div class="info-card">
             <strong id="resultLabel">الأكثر استماعًا</strong>
-            <p>المحتوى يتم تحميله مباشرة من YouTube API الرسمي.</p>
+            <p id="sourceInfoText">الواجهة من Spotify Proxy والتشغيل من YouTube API.</p>
             <div class="notice">
-              مدعوم ببحث يوتيوب المباشر ومزامنة سحابية لحسابك.
+              بدون تسجيل دخول في Spotify للمستخدم النهائي.
             </div>
           </div>
         </div>
@@ -1453,7 +1452,6 @@
           <button class="chip" data-category="R&B">R&amp;B</button>
         </div>
 
-        <!-- عرض الفنانين المطابقين للاسم في صفحات مستقلة -->
         <div id="matchedArtistsPanel" class="matched-artists-panel" hidden>
           <div class="matched-artists-head">
             <h3 id="matchedArtistsTitle">الفنانون المطابقون</h3>
@@ -1519,7 +1517,7 @@
       </section>
     </main>
 
-    <!-- Fullscreen Now Playing View (Spotify Style + Lyrics) -->
+    <!-- Fullscreen Now Playing View -->
     <div class="now-playing-overlay" id="nowPlayingOverlay" aria-hidden="true">
       <div class="np-shell">
         <div class="np-topbar">
@@ -1742,6 +1740,9 @@
       const FALLBACK_THUMBNAIL = "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg";
       const MODE_STORAGE_KEY = "ymusic_playback_mode";
 
+      // تم ربط وسيط Cloudflare Worker الخاص بك
+      const SPOTIFY_PROXY_URL = "https://ymusic-spotify-proxy.ybassem52.workers.dev";
+
       const state = {
         songs: [],
         queue: [],
@@ -1760,6 +1761,7 @@
         songToAddPlaylist: null,
         matchedArtists: [],
         artistChannelId: "",
+        artistSpotifyId: "",
         artistName: "",
         artistAvatar: "",
         artistTracks: [],
@@ -1834,6 +1836,205 @@
       const playlists = () => JSON.parse(localStorage.getItem("ymusic-playlists") || "[]");
       const historySongs = () => JSON.parse(localStorage.getItem("ymusic-history") || "[]");
       const customLyricsMap = () => JSON.parse(localStorage.getItem("ymusic-lyrics") || "{}");
+
+      // ==========================================
+      // طبقة الوسيط (Spotify Proxy Gateway)
+      // ==========================================
+      const spotifyProxy = {
+        async requestProxy(pathWithQuery) {
+          const base = String(SPOTIFY_PROXY_URL || "").trim().replace(/\/+$/, "");
+          if (!base) return null;
+          const res = await fetch(`${base}${pathWithQuery}`);
+          if (!res.ok) throw new Error(`Proxy HTTP ${res.status}`);
+          return await res.json();
+        },
+
+        async searchCatalog(query = "", category = "All", limit = 10) {
+          const cleanQuery = String(query || "").trim();
+          const effectiveTerm = cleanQuery || (category !== "All" ? `${category} hits` : "top hits");
+          const spotifyLimit = Math.min(10, Math.max(1, Number(limit) || 10));
+
+          try {
+            const data = await this.requestProxy(
+              `/spotify/search?q=${encodeURIComponent(effectiveTerm)}&type=track,artist&limit=${spotifyLimit}`
+            );
+            if (data && Array.isArray(data.tracks) && data.tracks.length > 0) {
+              return {
+                source: "spotify-proxy",
+                tracks: data.tracks.map((t, i) => ({
+                  id: t.youtubeId || t.id || `sp_${i}_${Date.now()}`,
+                  spotifyId: t.id || "",
+                  title: t.title || t.name || "بدون عنوان",
+                  artist: t.artist || (Array.isArray(t.artists) ? t.artists.join(", ") : "Spotify"),
+                  album: t.album || "",
+                  thumbnail: isSlowMode() ? "" : (t.thumbnail || t.cover || FALLBACK_THUMBNAIL),
+                })),
+                artists: Array.isArray(data.artists)
+                  ? data.artists.map((a) => ({
+                      spotifyId: a.id || "",
+                      channelId: a.channelId || "",
+                      name: a.name || effectiveTerm,
+                      subtitle: a.subtitle || "Spotify Artist",
+                      avatar: isSlowMode() ? "" : (a.avatar || a.thumbnail || FALLBACK_THUMBNAIL),
+                    }))
+                  : [],
+              };
+            }
+          } catch (err) {
+            console.warn("Spotify proxy search fallback:", err);
+          }
+
+          let ytTerm = effectiveTerm;
+          if (state.searchMode === "audio") {
+            if (!ytTerm.toLowerCase().includes("music") && !ytTerm.toLowerCase().includes("audio")) {
+              ytTerm += " audio";
+            }
+          } else if (!ytTerm.toLowerCase().includes("video")) {
+            ytTerm += " video";
+          }
+
+          const ytLimit = isSlowMode() ? 5 : 20;
+          const videosUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${ytLimit}&q=${encodeURIComponent(ytTerm)}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`;
+          const requests = [fetch(videosUrl)];
+          if (cleanQuery) {
+            const channelsUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=6&q=${encodeURIComponent(cleanQuery)}&type=channel&key=${YOUTUBE_API_KEY}`;
+            requests.push(fetch(channelsUrl));
+          }
+
+          const responses = await Promise.all(requests);
+          if (!responses[0].ok) throw new Error("Catalog API error");
+          const vData = await responses[0].json();
+
+          const tracks = (vData.items || [])
+            .map((item) => ({
+              id: item.id.videoId,
+              spotifyId: "",
+              title: item.snippet.title,
+              artist: item.snippet.channelTitle || "Artist",
+              album: "",
+              thumbnail: getTrackThumbnail(item.snippet.thumbnails),
+            }))
+            .filter((s) => s.id);
+
+          let artists = [];
+          if (cleanQuery && responses[1] && responses[1].ok) {
+            const cData = await responses[1].json();
+            artists = (cData.items || [])
+              .map((ch) => ({
+                spotifyId: "",
+                channelId: ch.id?.channelId || "",
+                name: ch.snippet?.title || cleanQuery,
+                subtitle: ch.snippet?.description ? ch.snippet.description.slice(0, 65) : "صفحة الفنان",
+                avatar: getTrackThumbnail(ch.snippet?.thumbnails) || FALLBACK_THUMBNAIL,
+              }))
+              .filter((c) => c.name);
+          }
+
+          return { source: "catalog-fallback", tracks, artists };
+        },
+
+        async getArtistCatalog(artistName, spotifyId = "", channelId = "", avatarUrl = "", limit = 10) {
+          const artLimit = Math.min(10, Math.max(1, Number(limit) || 10));
+          try {
+            const data = await this.requestProxy(
+              `/spotify/artist?id=${encodeURIComponent(spotifyId || "")}&name=${encodeURIComponent(artistName)}`
+            );
+            if (data && (Array.isArray(data.tracks) || Array.isArray(data.albums))) {
+              return {
+                name: data.name || artistName,
+                avatar: data.avatar || avatarUrl || FALLBACK_THUMBNAIL,
+                tracks: (data.tracks || []).map((t, idx) => ({
+                  id: t.youtubeId || t.id || `art_tr_${idx}`,
+                  spotifyId: t.id || "",
+                  title: t.title || t.name || "بدون عنوان",
+                  artist: t.artist || artistName,
+                  album: t.album || "",
+                  thumbnail: isSlowMode() ? "" : (t.thumbnail || t.cover || avatarUrl || FALLBACK_THUMBNAIL),
+                })),
+                albums: (data.albums || []).map((alb, idx) => ({
+                  id: alb.id || `alb_${idx}`,
+                  spotifyAlbumId: alb.id || "",
+                  name: alb.name || alb.title || "ألبوم",
+                  channelTitle: alb.artist || artistName,
+                  cover: alb.cover || alb.thumbnail || avatarUrl || FALLBACK_THUMBNAIL,
+                  tracks: Array.isArray(alb.tracks) ? alb.tracks : null,
+                })),
+              };
+            }
+          } catch (err) {
+            console.warn("Spotify proxy artist fallback:", err);
+          }
+
+          const ytLimit = isSlowMode() ? 6 : Math.max(artLimit, 16);
+          const channelParam = channelId
+            ? `&channelId=${encodeURIComponent(channelId)}`
+            : `&q=${encodeURIComponent(artistName)}`;
+          const tracksUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${ytLimit}${channelParam}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`;
+          const playlistsUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${Math.min(
+            12,
+            ytLimit
+          )}${
+            channelId
+              ? `&channelId=${encodeURIComponent(channelId)}`
+              : `&q=${encodeURIComponent(artistName + " album")}`
+          }&type=playlist&key=${YOUTUBE_API_KEY}`;
+
+          const [tracksRes, playlistsRes] = await Promise.all([
+            fetch(tracksUrl),
+            fetch(playlistsUrl),
+          ]);
+          const tracksData = tracksRes.ok ? await tracksRes.json() : { items: [] };
+          const playlistsData = playlistsRes.ok ? await playlistsRes.json() : { items: [] };
+
+          const tracks = (tracksData.items || [])
+            .map((item) => ({
+              id: item.id.videoId,
+              title: item.snippet.title,
+              artist: item.snippet.channelTitle || artistName,
+              thumbnail: getTrackThumbnail(item.snippet.thumbnails),
+            }))
+            .filter((s) => s.id);
+
+          const avatar =
+            avatarUrl ||
+            tracks[0]?.thumbnail ||
+            getTrackThumbnail(playlistsData.items?.[0]?.snippet?.thumbnails) ||
+            FALLBACK_THUMBNAIL;
+
+          const albums = (playlistsData.items || [])
+            .map((item) => ({
+              id: item.id.playlistId,
+              name: item.snippet.title,
+              channelTitle: item.snippet.channelTitle || artistName,
+              cover: getTrackThumbnail(item.snippet.thumbnails) || FALLBACK_THUMBNAIL,
+              tracks: null,
+            }))
+            .filter((pl) => pl.id);
+
+          return { name: artistName, avatar, tracks, albums };
+        },
+
+        async resolveYouTubeTrack(song) {
+          const looksLikeYouTubeId = typeof song.id === "string" && /^[a-zA-Z0-9_-]{11}$/.test(song.id);
+          if (looksLikeYouTubeId) {
+            return song.id;
+          }
+
+          const query = [song.title, song.artist, song.album]
+            .filter(Boolean)
+            .join(" ")
+            .trim();
+          if (!query) return "";
+
+          const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=1&q=${encodeURIComponent(
+            query
+          )}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`;
+          const res = await fetch(url);
+          if (!res.ok) return "";
+          const data = await res.json();
+          return data.items?.[0]?.id?.videoId || "";
+        }
+      };
 
       let cloudSyncTimer = null;
       function scheduleCloudSync() {
@@ -2039,7 +2240,7 @@
         $("matchedArtistsTitle").textContent =
           artists.length > 1
             ? `تم العثور على ${artists.length} فنانين بنفس الاسم — اختر صفحة الفنان`
-            : "صفحة الفنان من يوتيوب ميوزك";
+            : "صفحة الفنان";
         $("matchedArtistsCount").textContent = `${artists.length} صفحة فنان`;
 
         listEl.innerHTML = artists
@@ -2054,7 +2255,7 @@
                 }
                 <div style="min-width:0;">
                   <div class="artist-match-name">${escapeHtml(art.name)}</div>
-                  <div class="artist-match-sub">${escapeHtml(art.subtitle || "YouTube Music Artist")}</div>
+                  <div class="artist-match-sub">${escapeHtml(art.subtitle || "Artist")}</div>
                 </div>
               </div>
               <button class="secondary-button" type="button">فتح</button>
@@ -2066,7 +2267,7 @@
         listEl.querySelectorAll("[data-artist-idx]").forEach((card) => {
           card.addEventListener("click", () => {
             const art = artists[Number(card.dataset.artistIdx)];
-            if (art) openArtistPage(art.name, art.channelId, art.avatar);
+            if (art) openArtistPage(art.name, art.channelId, art.avatar, art.spotifyId);
           });
         });
       }
@@ -2092,7 +2293,7 @@
               }
               <div class="song-main">
                 <div class="song-title">${escapeHtml(song.title)}</div>
-                <div class="song-artist">${escapeHtml(song.artist || "YouTube Music")}</div>
+                <div class="song-artist">${escapeHtml(song.artist || "Artist")}</div>
               </div>
             </div>
             <div class="song-footer">
@@ -2419,78 +2620,43 @@
         if (view === "history") renderHistory();
       }
 
-      // يجلب محتوى صفحة الفنان الفعلي من يوتيوب (الأغاني والقوائم/الألبومات الخاصة به) بدون تأليف
-      async function openArtistPage(artistName, channelId = "", avatarUrl = "") {
+      async function openArtistPage(artistName, channelId = "", avatarUrl = "", spotifyId = "") {
         const cleanArtist = String(artistName || "").trim();
         if (!cleanArtist) return;
 
         state.artistName = cleanArtist;
         state.artistChannelId = channelId || "";
+        state.artistSpotifyId = spotifyId || "";
         state.artistAvatar = avatarUrl || FALLBACK_THUMBNAIL;
         state.artistTab = "songs";
         state.selectedAlbum = null;
         showView("artist");
 
         $("artistNameHeading").textContent = cleanArtist;
-        $("artistStatsText").textContent = "جارٍ تحميل المحتوى من يوتيوب ميوزك...";
+        $("artistStatsText").textContent = "جارٍ تحميل المحتوى...";
         $("artistAvatarLg").src = isSlowMode() ? "" : state.artistAvatar;
         $("artistContentContainer").innerHTML = '<div class="loading">جارٍ جلب أغاني وألبومات الفنان...</div>';
 
-        const maxResults = isSlowMode() ? 6 : 16;
+        const maxResults = isSlowMode() ? 6 : 10;
 
         try {
-          const channelParam = state.artistChannelId
-            ? `&channelId=${encodeURIComponent(state.artistChannelId)}`
-            : `&q=${encodeURIComponent(cleanArtist)}`;
-
-          const tracksUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${maxResults}${channelParam}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`;
-          const playlistsUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${Math.min(
-            12,
+          const catalog = await spotifyProxy.getArtistCatalog(
+            cleanArtist,
+            state.artistSpotifyId,
+            state.artistChannelId,
+            avatarUrl,
             maxResults
-          )}${
-            state.artistChannelId
-              ? `&channelId=${encodeURIComponent(state.artistChannelId)}`
-              : `&q=${encodeURIComponent(cleanArtist + " album")}`
-          }&type=playlist&key=${YOUTUBE_API_KEY}`;
+          );
+          state.artistName = catalog.name || cleanArtist;
+          state.artistTracks = catalog.tracks || [];
+          state.artistAlbums = catalog.albums || [];
+          state.artistAvatar = catalog.avatar || FALLBACK_THUMBNAIL;
 
-          const [tracksRes, playlistsRes] = await Promise.all([
-            fetch(tracksUrl),
-            fetch(playlistsUrl),
-          ]);
-
-          const tracksData = tracksRes.ok ? await tracksRes.json() : { items: [] };
-          const playlistsData = playlistsRes.ok ? await playlistsRes.json() : { items: [] };
-
-          state.artistTracks = (tracksData.items || [])
-            .map((item) => ({
-              id: item.id.videoId,
-              title: item.snippet.title,
-              artist: item.snippet.channelTitle || cleanArtist,
-              thumbnail: getTrackThumbnail(item.snippet.thumbnails),
-            }))
-            .filter((s) => s.id);
-
-          const resolvedAvatar =
-            avatarUrl ||
-            state.artistTracks[0]?.thumbnail ||
-            getTrackThumbnail(playlistsData.items?.[0]?.snippet?.thumbnails) ||
-            FALLBACK_THUMBNAIL;
-          state.artistAvatar = resolvedAvatar;
+          $("artistNameHeading").textContent = state.artistName;
           if (!isSlowMode()) {
-            $("artistAvatarLg").src = resolvedAvatar;
+            $("artistAvatarLg").src = state.artistAvatar;
           }
-
-          state.artistAlbums = (playlistsData.items || [])
-            .map((item) => ({
-              id: item.id.playlistId,
-              name: item.snippet.title,
-              channelTitle: item.snippet.channelTitle || cleanArtist,
-              cover: getTrackThumbnail(item.snippet.thumbnails) || FALLBACK_THUMBNAIL,
-              tracks: null,
-            }))
-            .filter((pl) => pl.id);
-
-          $("artistStatsText").textContent = `${state.artistTracks.length} أغنية • ${state.artistAlbums.length} ألبوم/قائمة على يوتيوب`;
+          $("artistStatsText").textContent = `${state.artistTracks.length} أغنية • ${state.artistAlbums.length} ألبوم/قائمة`;
           renderArtistView();
         } catch (err) {
           $("artistStatsText").textContent = "تعذر تحميل بيانات الفنان";
@@ -2513,27 +2679,45 @@
 
         grid.innerHTML = '<div class="loading">جارٍ تحميل محتوى الألبوم/القائمة...</div>';
         try {
-          const maxItems = isSlowMode() ? 8 : 25;
-          const res = await fetch(
-            `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=${maxItems}&playlistId=${encodeURIComponent(
-              album.id
-            )}&key=${YOUTUBE_API_KEY}`
-          );
-          if (!res.ok) throw new Error("Playlist fetch failed");
-          const data = await res.json();
+          let tracks = [];
+          if (album.spotifyAlbumId && SPOTIFY_PROXY_URL) {
+            const pData = await spotifyProxy.requestProxy(
+              `/spotify/album?id=${encodeURIComponent(album.spotifyAlbumId)}`
+            );
+            if (pData && Array.isArray(pData.tracks)) {
+              tracks = pData.tracks.map((t, idx) => ({
+                id: t.youtubeId || t.id || `alb_tr_${idx}`,
+                title: t.title || t.name || "بدون عنوان",
+                artist: t.artist || album.channelTitle || state.artistName,
+                album: album.name || "",
+                thumbnail: isSlowMode() ? "" : (t.thumbnail || album.cover || FALLBACK_THUMBNAIL),
+              }));
+            }
+          }
 
-          const tracks = (data.items || [])
-            .map((item) => {
-              const vid = item.snippet?.resourceId?.videoId;
-              if (!vid) return null;
-              return {
-                id: vid,
-                title: item.snippet.title,
-                artist: item.snippet.videoOwnerChannelTitle || album.channelTitle || state.artistName,
-                thumbnail: getTrackThumbnail(item.snippet.thumbnails),
-              };
-            })
-            .filter(Boolean);
+          if (!tracks.length) {
+            const maxItems = isSlowMode() ? 8 : 25;
+            const res = await fetch(
+              `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=${maxItems}&playlistId=${encodeURIComponent(
+                album.id
+              )}&key=${YOUTUBE_API_KEY}`
+            );
+            if (!res.ok) throw new Error("Playlist fetch failed");
+            const data = await res.json();
+
+            tracks = (data.items || [])
+              .map((item) => {
+                const vid = item.snippet?.resourceId?.videoId;
+                if (!vid) return null;
+                return {
+                  id: vid,
+                  title: item.snippet.title,
+                  artist: item.snippet.videoOwnerChannelTitle || album.channelTitle || state.artistName,
+                  thumbnail: getTrackThumbnail(item.snippet.thumbnails),
+                };
+              })
+              .filter(Boolean);
+          }
 
           album.tracks = tracks;
           state.selectedAlbum = { ...album, tracks };
@@ -2698,7 +2882,7 @@
         if (!song) return;
         $("npCover").src = isSlowMode() ? "" : (song.thumbnail || FALLBACK_THUMBNAIL);
         $("npTitle").textContent = song.title || "بدون عنوان";
-        $("npArtist").textContent = song.artist || "YouTube Music";
+        $("npArtist").textContent = song.artist || "Artist";
         $("npPlayBtn").textContent = state.isPlaying ? "❚❚" : "▶";
         $("npCurrentTime").textContent = formatTime(state.position);
         $("npDuration").textContent = formatTime(state.duration);
@@ -2806,63 +2990,28 @@
         }
       }
 
-      // يبحث عن الأغاني وعن الفنانين/القنوات المطابقة بنفس الاسم في نفس وقت البحث
       async function loadSongs(query = "", category = "All") {
-        $("songs").innerHTML = '<div class="loading">جارٍ البحث من يوتيوب...</div>';
+        $("songs").innerHTML = '<div class="loading">جارٍ البحث...</div>';
         $("sectionTitle").textContent = query || category !== "All" ? `نتائج البحث` : "Trending Music";
         state.matchedArtists = [];
         renderMatchedArtists();
 
-        const cleanQuery = String(query || "").trim();
-        let searchTerm = cleanQuery || (category !== "All" ? `${category} music` : "top hits audio");
-        if (state.searchMode === "audio") {
-          if (!searchTerm.toLowerCase().includes("music") && !searchTerm.toLowerCase().includes("audio")) {
-            searchTerm += " audio";
-          }
-        } else {
-          if (!searchTerm.toLowerCase().includes("video")) {
-            searchTerm += " video";
-          }
-        }
-
-        const maxResults = isSlowMode() ? 5 : 20;
+        const maxResults = isSlowMode() ? 5 : 10;
 
         try {
-          const videosUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${maxResults}&q=${encodeURIComponent(searchTerm)}&type=video&videoCategoryId=10&key=${YOUTUBE_API_KEY}`;
-          const requests = [fetch(videosUrl)];
-
-          if (cleanQuery) {
-            const channelsUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=6&q=${encodeURIComponent(cleanQuery)}&type=channel&key=${YOUTUBE_API_KEY}`;
-            requests.push(fetch(channelsUrl));
+          const catalog = await spotifyProxy.searchCatalog(query, category, maxResults);
+          state.songs = catalog.tracks || [];
+          state.matchedArtists = catalog.artists || [];
+          if ($("sourceInfoText")) {
+            $("sourceInfoText").textContent =
+              catalog.source === "spotify-proxy"
+                ? "الواجهة من Spotify Proxy والتشغيل من YouTube API."
+                : "العرض عبر طبقة الوسيط والتشغيل من YouTube API.";
           }
-
-          const responses = await Promise.all(requests);
-          if (!responses[0].ok) throw new Error("API error");
-          const data = await responses[0].json();
-
-          state.songs = (data.items || []).map(item => ({
-            id: item.id.videoId,
-            title: item.snippet.title,
-            artist: item.snippet.channelTitle || "YouTube Music",
-            thumbnail: getTrackThumbnail(item.snippet.thumbnails)
-          })).filter(song => song.id);
-
-          if (cleanQuery && responses[1] && responses[1].ok) {
-            const chData = await responses[1].json();
-            state.matchedArtists = (chData.items || [])
-              .map((ch) => ({
-                channelId: ch.id?.channelId || "",
-                name: ch.snippet?.title || cleanQuery,
-                subtitle: ch.snippet?.description ? ch.snippet.description.slice(0, 65) : "صفحة الفنان على يوتيوب",
-                avatar: getTrackThumbnail(ch.snippet?.thumbnails) || FALLBACK_THUMBNAIL,
-              }))
-              .filter((c) => c.name);
-          }
-
         } catch (error) {
           state.songs = [];
           state.matchedArtists = [];
-          $("songs").innerHTML = '<div class="empty">تعذر الاتصال بـ YouTube API. تأكد من الإنترنت.</div>';
+          $("songs").innerHTML = '<div class="empty">تعذر تحميل النتائج. تأكد من الاتصال بالإنترنت.</div>';
           return;
         }
         renderSongs();
@@ -2874,7 +3023,7 @@
         if (!song) return;
         $("playerArtwork").src = isSlowMode() ? "" : (song.thumbnail || FALLBACK_THUMBNAIL);
         $("playerTitle").textContent = song.title;
-        $("playerArtist").textContent = song.artist || "YouTube Music";
+        $("playerArtist").textContent = song.artist || "Artist";
         $("playButton").textContent = state.isPlaying ? "❚❚" : "▶";
         $("currentTime").textContent = formatTime(state.position);
         $("duration").textContent = formatTime(state.duration);
@@ -2939,7 +3088,7 @@
         const artworkUrl = isSlowMode() ? "" : (song.thumbnail || FALLBACK_THUMBNAIL);
         navigator.mediaSession.metadata = new MediaMetadata({
           title: song.title || "ymusic",
-          artist: song.artist || "YouTube Music",
+          artist: song.artist || "Artist",
           album: "ymusic",
           artwork: artworkUrl
             ? [
@@ -3048,7 +3197,7 @@
         });
       };
 
-      function playSong(song, queue = state.songs) {
+      async function playSong(song, queue = state.songs) {
         triggerBackgroundAudio();
         state.currentSong = song;
         state.queue = queue;
@@ -3069,13 +3218,20 @@
           loadLyricsForSong(song, false);
         }
 
+        const ytVideoId = await spotifyProxy.resolveYouTubeTrack(song);
+        if (!ytVideoId) {
+          state.isPlaying = false;
+          updatePlayer();
+          return;
+        }
+
         if (state.playerReady) {
-          state.player.loadVideoById(song.id);
+          state.player.loadVideoById(ytVideoId);
           if (isSlowMode() && typeof state.player.setPlaybackQuality === "function") {
             state.player.setPlaybackQuality("tiny");
           }
         } else {
-          state.pendingId = song.id;
+          state.pendingId = ytVideoId;
         }
       }
 
